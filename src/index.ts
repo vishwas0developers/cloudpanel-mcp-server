@@ -554,27 +554,6 @@ server.tool(
 );
 
 server.tool(
-  "docker_deploy_compose",
-  "Deploy a docker-compose.yml file on the server",
-  {
-    composeContent: z.string().describe("The docker-compose.yml content as a string"),
-    projectName: z.string().describe("Docker compose project name"),
-    remoteDir: z.string().default("/root/project").describe("Remote directory"),
-  },
-  async ({ composeContent, projectName, remoteDir }) => {
-    try {
-      await ensureDocker();
-      await ssh.exec(`mkdir -p ${remoteDir}`);
-      await ssh.exec(`cat > ${remoteDir}/docker-compose.yml << 'COMPOSE_EOF'\n${composeContent}\nCOMPOSE_EOF`);
-      const result = await ssh.exec(`cd ${remoteDir} && docker compose -p ${projectName} up -d`);
-      return { content: [{ type: "text", text: result.stdout || result.stderr || "Deployed successfully" }] };
-    } catch (e: any) {
-      return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
-    }
-  }
-);
-
-server.tool(
   "docker_container_logs",
   "View logs from a Docker container",
   {
@@ -657,23 +636,6 @@ server.tool(
 );
 
 server.tool(
-  "docker_exec",
-  "Execute a command inside a running Docker container",
-  {
-    containerName: z.string().describe("Container name or ID"),
-    command: z.string().describe("Command to execute (e.g. 'alembic upgrade head')"),
-  },
-  async ({ containerName, command }) => {
-    try {
-      const result = await ssh.exec(`docker exec ${containerName} sh -c '${command}'`);
-      return { content: [{ type: "text", text: result.stdout || result.stderr || "Command executed" }] };
-    } catch (e: any) {
-      return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
-    }
-  }
-);
-
-server.tool(
   "docker_load_image",
   "Load a Docker image from a tar file on the server",
   {
@@ -683,29 +645,6 @@ server.tool(
     try {
       const result = await ssh.exec(`docker load -i ${tarPath}`);
       return { content: [{ type: "text", text: result.stdout || "Image loaded" }] };
-    } catch (e: any) {
-      return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
-    }
-  }
-);
-
-server.tool(
-  "docker_login",
-  "Log into a Docker registry on the server",
-  {
-    registry: z.string().default("https://index.docker.io/v1/").describe("Docker registry URL"),
-    username: z.string().describe("Registry username"),
-    password: z.string().describe("Registry password or access token"),
-    dryRun: z.boolean().default(false).describe("Preview what would be done"),
-  },
-  async ({ registry, username, password, dryRun }) => {
-    try {
-      await ensureDocker();
-      if (dryRun) {
-        return { content: [{ type: "text", text: `Would run: echo "${password}" | docker login ${registry} --username "${username}" --password-stdin` }] };
-      }
-      const result = await ssh.exec(`echo "${password}" | docker login ${registry} --username "${username}" --password-stdin 2>&1`);
-      return { content: [{ type: "text", text: result.stdout || result.stderr || `Logged into ${registry}` }] };
     } catch (e: any) {
       return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
     }
@@ -1376,21 +1315,6 @@ server.tool(
 );
 
 server.tool(
-  "server_firewall_allow_port",
-  "Allow a port through the firewall (UFW).",
-  {
-    port: z.number().describe("Port number to open"),
-    protocol: z.enum(["tcp", "udp"]).default("tcp").describe("Protocol"),
-    comment: z.string().optional().describe("Rule description"),
-  },
-  async ({ port, protocol, comment }) => {
-    const commentFlag = comment ? `--comment "${comment}"` : "";
-    const { stdout } = await ssh.exec(`ufw allow ${port}/${protocol} ${commentFlag} 2>&1 || iptables -A INPUT -p ${protocol} --dport ${port} -j ACCEPT ${commentFlag} 2>&1 || echo "No firewall tool found"`);
-    return { content: [{ type: "text", text: `✅ Port ${port}/${protocol} opened\n${stdout.trim()}` }] };
-  }
-);
-
-server.tool(
   "server_dns_check",
   "Check DNS resolution for a domain and verify it points to this server.",
   {
@@ -1430,22 +1354,6 @@ server.tool(
 // ──────────────────────────────────────────────
 //  Escape Hatch: Raw command
 // ──────────────────────────────────────────────
-
-server.tool(
-  "cloudpanel_raw_command",
-  "Execute any command on the server (escape hatch — use with caution)",
-  {
-    command: z.string().describe("Shell command to execute on the server"),
-  },
-  async ({ command }) => {
-    try {
-      const result = await ssh.exec(command);
-      return { content: [{ type: "text", text: result.stdout || result.stderr || "(no output)" }] };
-    } catch (e: any) {
-      return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
-    }
-  }
-);
 
 // ──────────────────────────────────────────────
 //  Start
