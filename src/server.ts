@@ -1,5 +1,6 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import { audit, auditPath, checkAuditLog, mask, secretsOf } from "./audit.js";
 import { COMMANDS, InputError, type Command } from "./commands.js";
 import { loadSshConfig, runSsh, type RunOptions } from "./ssh.js";
 
@@ -55,6 +56,7 @@ function parseArgs(command: Command, args: Record<string, unknown>): Record<stri
 
 export function createServer({ env, run }: ServerOptions): Server {
   const config = loadSshConfig(env);
+  const log = auditPath(env);
   const server = new Server({ name: "cloudpanel-mcp", version: "3.0.0" }, { capabilities: { tools: {} } });
   const text = (value: string, isError = false) => ({ content: [{ type: "text" as const, text: value }], isError });
 
@@ -77,16 +79,40 @@ export function createServer({ env, run }: ServerOptions): Server {
     const args = request.params.arguments ?? {};
     if (!has(COMMANDS, name)) return text("Unknown tool", true);
     const command = COMMANDS[name];
+    const secrets = secretsOf(command, args);
+
+    // One audit line for every change that ran or was refused.
+    const finish = (outcome: "ok" | "failed" | "refused", message: string) => {
+      const safe = mask(message, secrets);
+      if (command.kind !== "read") {
+        try {
+          audit(log, name, command, args, outcome, outcome === "ok" ? undefined : safe.slice(0, 500));
+        } catch (e) {
+          console.error(`Audit log write failed: ${(e as Error).message}`);
+          return text(`${safe}\nWARNING: this call could not be written to the audit log`, true);
+        }
+      }
+      return text(safe, outcome !== "ok");
+    };
+
     const reason = blocked(command, env);
-    if (reason) return text(`Refused: ${reason}`, true);
+    if (reason) return finish("refused", `Refused: ${reason}`);
+
+    let line: string;
     try {
-      const values = parseArgs(command, args);
-      const result = await runSsh(config, command.build(values), { timeoutMs: command.timeoutMs, ...run });
-      const output = [result.stdout, result.stderr].map((s) => s.trim()).filter(Boolean).join("\n");
-      if (result.code !== 0) return text(`Error (exit ${result.code}): ${output || "no output"}`, true);
-      return text(output || "Done (no output)");
+      line = command.build(parseArgs(command, args));
+      if (command.kind !== "read") checkAuditLog(log);
     } catch (e) {
-      return text(`Error: ${(e as Error).message}`, true);
+      return finish("refused", `Refused: ${(e as Error).message}`);
+    }
+
+    try {
+      const result = await runSsh(config, line, { timeoutMs: command.timeoutMs, ...run });
+      const output = [result.stdout, result.stderr].map((s) => s.trim()).filter(Boolean).join("\n");
+      if (result.code !== 0) return finish("failed", `Error (exit ${result.code}): ${output || "no output"}`);
+      return finish("ok", output || "Done (no output)");
+    } catch (e) {
+      return finish("failed", `Error: ${(e as Error).message}`);
     }
   });
 
