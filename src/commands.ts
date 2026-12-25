@@ -171,7 +171,7 @@ export const COMMANDS: Record<string, Command> = {
     description: "List sites (names of the enabled nginx configs; clpctl has no site list command)",
     params: {},
     // live check
-    build: () => "ls -1 /etc/nginx/sites-enabled",
+    build: () => "sudo -n ls -1 /etc/nginx/sites-enabled",
   },
   cloudpanel_list_services: {
     kind: "read",

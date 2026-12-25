@@ -36,7 +36,7 @@ The host key must already be in the user's `known_hosts` (connect once by hand a
 
 User `deploy` with key login and passwordless sudo, limited to what the tools run:
 
-- as root: `clpctl`, `ufw status verbose`
+- as root: `clpctl`, `ufw status verbose`, `ls -1 /etc/nginx/sites-enabled`
 - as each site user: `clpctl` (database export and import, Varnish purge), `tail` (logs)
 
 List the site users explicitly in sudoers; do not use an `ALL` run-as rule. Root access to `clpctl` is full control of CloudPanel: the read-only mode is enforced by this program, not by the server.
@@ -69,12 +69,15 @@ All remote commands are built in `src/commands.ts`.
 - `cloudpanel_install_certificate` lets root read the given files from the site user's home, so that user could point them elsewhere with a symlink. The site user is not checked to own the domain.
 - There is no documented command to delete a database; do it in the CloudPanel UI.
 
+## Checked live on 2026-12-25
+
+Read-only check: users, vhost templates, services, system info, `ufw` status, and refusal of a delete in read-only mode.
+
 ## Needs a live check
 
-Nothing here has run against a real server.
+Everything else has not been checked on a real server, including everything that changes data.
 
-- `cloudpanel_list_sites` runs `ls -1 /etc/nginx/sites-enabled` (`clpctl` documents no site list command).
+- Site list: `sudo -n ls -1 /etc/nginx/sites-enabled` (`clpctl` documents no site list command). Without `sudo` it failed live: `deploy` may not read that folder.
 - Log paths `/home/<user>/logs/nginx/access.log`, `.../nginx/error.log`, `.../php/error.log`.
-- `sudo -n ufw status verbose`.
 - `db:export`, `db:import` and `varnish-cache:purge` run through `sudo -n -u <siteUser>`.
 - That `site:delete --force`, `user:add` and the other documented flags behave as described on the installed version.

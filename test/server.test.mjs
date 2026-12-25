@@ -89,10 +89,16 @@ test("every tool accepts valid input and builds a command from the fixed table",
   const sent = s.calls().map((c) => c.stdin);
   assert.equal(sent.length, Object.keys(VALID).length);
   for (const line of sent) {
-    assert.match(line, /^(sudo -n (clpctl|ufw status|-u '[a-z0-9_-]+' (clpctl|tail)) |ls -1 \/etc|systemctl list-units|df -h;)/);
+    assert.match(line, /^(sudo -n (clpctl|ufw status|-u '[a-z0-9_-]+' (clpctl|tail)) |sudo -n ls -1 \/etc|systemctl list-units|df -h;)/);
     assert.equal(line.split("\n").length, 2, "one line only");
     assert.doesNotMatch(line, /master|raw|system:update/);
   }
+});
+
+test("site list is one fixed sudo command", async () => {
+  const s = await start();
+  await s.call("cloudpanel_list_sites");
+  assert.equal(s.calls()[0].stdin, "sudo -n ls -1 /etc/nginx/sites-enabled\n");
 });
 
 test("documented clpctl flags", async () => {
