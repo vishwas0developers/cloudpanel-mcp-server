@@ -3,40 +3,23 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
-import { SSHClient, SSHConfig } from "./ssh.js";
-import fs from "fs";
+import { loadSshConfig, runSsh } from "./ssh.js";
 
-function getConfig(): SSHConfig {
-  const keyPath = process.env.CP_SSH_KEY || process.env.SSH_KEY_PATH || "";
-  let privateKey: string | undefined;
-  if (keyPath && fs.existsSync(keyPath)) {
-    privateKey = fs.readFileSync(keyPath, "utf-8");
-  }
+const config = loadSshConfig(process.env);
 
-  return {
-    host: process.env.CP_HOST || "your-server.com",
-    port: parseInt(process.env.CP_SSH_PORT || "22"),
-    username: process.env.CP_USER || "root",
-    privateKey,
-    password: process.env.CP_PASSWORD || process.env.SSH_PASSWORD,
-  };
-}
-
-const config = getConfig();
-const ssh = new SSHClient(config);
+const ssh = {
+  exec: (command: string) => runSsh(config, command),
+  runClpctl: (args: string) => runSsh(config, `sudo -n clpctl ${args} 2>&1`),
+};
 
 async function ensureClpctl() {
-  const ok = await ssh.checkClpctl();
-  if (!ok) {
-    throw new Error("clpctl not found on server. Is CloudPanel installed?");
-  }
+  const r = await ssh.exec("command -v clpctl");
+  if (r.code !== 0) throw new Error("clpctl not found on server. Is CloudPanel installed?");
 }
 
 async function ensureDocker() {
-  const ok = await ssh.checkDocker();
-  if (!ok) {
-    throw new Error("Docker not found on server. Install it first.");
-  }
+  const r = await ssh.exec("command -v docker");
+  if (r.code !== 0) throw new Error("Docker not found on server. Install it first.");
 }
 
 const server = new McpServer({
@@ -56,7 +39,7 @@ server.tool(
   async () => {
     try {
       await ensureClpctl();
-      const sites = await ssh.listSites();
+      const sites = (await ssh.exec("ls -1 /etc/nginx/sites-enabled")).stdout;
       return { content: [{ type: "text", text: JSON.stringify(sites, null, 2) }] };
     } catch (e: any) {
       return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
@@ -389,7 +372,7 @@ server.tool(
   {},
   async () => {
     try {
-      const info = await ssh.getSystemInfo();
+      const info = (await ssh.exec("df -h; free -h; uptime")).stdout;
       return { content: [{ type: "text", text: JSON.stringify(info, null, 2) }] };
     } catch (e: any) {
       return { content: [{ type: "text", text: `Error: ${e.message}` }], isError: true };
@@ -1473,7 +1456,7 @@ async function main() {
     const transport = new StdioServerTransport();
     await server.connect(transport);
     console.error("CloudPanel MCP Server running over stdio");
-    console.error(`Connecting to ${config.username}@${config.host}:${config.port}`);
+    console.error(`Connecting to ${config.user}@${config.host}:${config.port}`);
   } catch (e) {
     console.error("Failed to start MCP server:", e);
     process.exit(1);

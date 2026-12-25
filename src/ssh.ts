@@ -1,223 +1,112 @@
-import { Client, ConnectConfig } from "ssh2";
+import { spawn } from "node:child_process";
 
-export interface SSHConfig {
+export const SSH_BINARY = "C:\\Windows\\System32\\OpenSSH\\ssh.exe";
+
+export interface SshConfig {
   host: string;
   port: number;
-  username: string;
-  privateKey?: string;
-  password?: string;
+  user: string;
+  keyPath?: string;
 }
 
-export class SSHClient {
-  private config: SSHConfig;
-  private conn: Client | null = null;
-  private ready = false;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private commandQueue: Array<{
-    cmd: string;
-    resolve: (v: { stdout: string; stderr: string; code: number | null }) => void;
-    reject: (e: Error) => void;
-  }> = [];
-  private connecting = false;
-  private retries = 0;
-  private maxRetries = 5;
+export interface RunOptions {
+  /** Total time limit; the local ssh process is killed when it passes. */
+  timeoutMs?: number;
+  maxBytes?: number;
+  /** Test seam only. Never read from the environment. */
+  binary?: { file: string; args: string[] };
+}
 
-  constructor(config: SSHConfig) {
-    this.config = config;
-  }
+export interface RunResult {
+  stdout: string;
+  stderr: string;
+  code: number | null;
+}
 
-  private async connect(): Promise<void> {
-    if (this.ready) return;
-    if (this.connecting) {
-      return new Promise((resolve) => {
-        const check = () => {
-          if (this.ready) resolve();
-          else setTimeout(check, 100);
-        };
-        check();
-      });
-    }
+// Must start with a letter or digit, so neither can be read by ssh as an option.
+const HOST = /^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/;
+const USER = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$/;
 
-    this.connecting = true;
-    return new Promise((resolve, reject) => {
-      const conn = new Client();
-      const connectConfig: ConnectConfig = {
-        host: this.config.host,
-        port: this.config.port,
-        username: this.config.username,
-        readyTimeout: 15000,
-        keepaliveInterval: 10000,
-        keepaliveCountMax: 3,
-      };
+export function loadSshConfig(env: NodeJS.ProcessEnv): SshConfig {
+  const host = env.CP_HOST ?? "";
+  const user = env.CP_USER || "deploy";
+  const portText = env.CP_SSH_PORT || "22";
+  const port = Number(portText);
+  if (!HOST.test(host)) throw new Error("CP_HOST is missing or has characters that are not allowed");
+  if (!USER.test(user)) throw new Error("CP_USER has characters that are not allowed");
+  if (!/^\d+$/.test(portText) || port < 1 || port > 65535) throw new Error("CP_SSH_PORT is not a port number");
+  return { host, port, user, keyPath: env.CP_SSH_KEY || undefined };
+}
 
-      if (this.config.privateKey) {
-        connectConfig.privateKey = this.config.privateKey;
-      } else if (this.config.password) {
-        connectConfig.password = this.config.password;
-      }
+export function sshArgs(c: SshConfig): string[] {
+  const options = [
+    "BatchMode=yes",
+    "StrictHostKeyChecking=yes",
+    "IdentitiesOnly=yes",
+    "ClearAllForwardings=yes",
+    "ForwardAgent=no",
+    "ForwardX11=no",
+    "PermitLocalCommand=no",
+    "PasswordAuthentication=no",
+    "KbdInteractiveAuthentication=no",
+    "PreferredAuthentications=publickey",
+    "UpdateHostKeys=no",
+    "ConnectTimeout=15",
+    "ServerAliveInterval=15",
+    "ServerAliveCountMax=3",
+  ];
+  return [
+    // No ssh config file: it could add a ProxyCommand or forwarding.
+    "-F", "none",
+    "-T",
+    ...options.flatMap((o) => ["-o", o]),
+    ...(c.keyPath ? ["-i", c.keyPath] : []),
+    "-p", String(c.port),
+    "-l", c.user,
+    "--", c.host,
+    // The command itself arrives on stdin, so it never shows in this PC's process list.
+    "/bin/sh", "-s",
+  ];
+}
 
-      conn.on("ready", () => {
-        this.conn = conn;
-        this.ready = true;
-        this.connecting = false;
-        this.retries = 0;
-        this.drainQueue();
-        resolve();
-      });
-
-      conn.on("error", (err) => {
-        console.error(`SSH error: ${err.message}`);
-        this.handleDisconnect();
-        if (!this.ready) {
-          this.connecting = false;
-          reject(err);
-        }
-      });
-
-      conn.on("close", () => {
-        this.handleDisconnect();
-      });
-
-      conn.on("end", () => {
-        this.handleDisconnect();
-      });
-
-      conn.connect(connectConfig);
+export function runSsh(config: SshConfig, command: string, opts: RunOptions = {}): Promise<RunResult> {
+  const { timeoutMs = 120_000, maxBytes = 1024 * 1024, binary = { file: SSH_BINARY, args: [] } } = opts;
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary.file, [...binary.args, ...sshArgs(config)], {
+      shell: false,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
     });
-  }
+    const out: Buffer[] = [];
+    const err: Buffer[] = [];
+    let size = 0;
+    let failure: Error | undefined;
 
-  private handleDisconnect() {
-    this.ready = false;
-    this.conn = null;
-    this.connecting = false;
-    this.scheduleReconnect();
-  }
-
-  private scheduleReconnect() {
-    if (this.reconnectTimer) return;
-    const delay = Math.min(1000 * Math.pow(2, this.retries), 30000);
-    this.retries++;
-    if (this.retries > this.maxRetries) {
-      console.error("Max SSH reconnect retries reached");
-      return;
-    }
-    console.error(`Reconnecting in ${delay}ms (attempt ${this.retries}/${this.maxRetries})`);
-    this.reconnectTimer = setTimeout(async () => {
-      this.reconnectTimer = null;
-      try {
-        await this.connect();
-      } catch {
-        // reconnect will be retried via handleDisconnect
-      }
-    }, delay);
-  }
-
-  private drainQueue() {
-    const queue = [...this.commandQueue];
-    this.commandQueue = [];
-    for (const item of queue) {
-      this.execRaw(item.cmd).then(item.resolve).catch(item.reject);
-    }
-  }
-
-  private async execRaw(cmd: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
-    if (!this.conn || !this.ready) {
-      throw new Error("Not connected");
-    }
-
-    return new Promise((resolve, reject) => {
-      this.conn!.exec(cmd, (err, stream) => {
-        if (err) return reject(err);
-        let stdout = "";
-        let stderr = "";
-        stream
-          .on("close", (code: number | null) => {
-            resolve({ stdout, stderr, code });
-          })
-          .on("data", (data: Buffer) => {
-            stdout += data.toString();
-          })
-          .stderr.on("data", (data: Buffer) => {
-            stderr += data.toString();
-          });
-      });
-    });
-  }
-
-  async exec(command: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
-    try {
-      await this.connect();
-      return await this.execRaw(command);
-    } catch (err: any) {
-      if (this.commandQueue.length < 10) {
-        return new Promise((resolve, reject) => {
-          this.commandQueue.push({ cmd: command, resolve, reject });
-        });
-      }
-      throw err;
-    }
-  }
-
-  async runClpctl(args: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
-    return this.exec(`clpctl ${args} 2>&1`);
-  }
-
-  async checkClpctl(): Promise<boolean> {
-    try {
-      const result = await this.exec("which clpctl && clpctl --version 2>/dev/null || echo 'NOT_FOUND'");
-      return !result.stdout.includes("NOT_FOUND") && result.code === 0;
-    } catch {
-      return false;
-    }
-  }
-
-  async checkDocker(): Promise<boolean> {
-    try {
-      const result = await this.exec("which docker && docker --version 2>/dev/null || echo 'NOT_FOUND'");
-      return !result.stdout.includes("NOT_FOUND");
-    } catch {
-      return false;
-    }
-  }
-
-  async listSites(): Promise<any[]> {
-    const { stdout } = await this.exec("clpctl site:list 2>/dev/null || ls /etc/nginx/sites-enabled/ 2>/dev/null || echo 'NO_SITES'");
-    const lines = stdout.trim().split("\n").filter((l: string) => l.trim());
-    return lines.map((line: string) => ({ name: line.trim() }));
-  }
-
-  async getSystemInfo(): Promise<any> {
-    const [osInfo, memInfo, diskInfo, uptime, cpVersion, dockerVersion] = await Promise.all([
-      this.exec("cat /etc/os-release | head -5"),
-      this.exec("free -h | grep Mem"),
-      this.exec("df -h / | tail -1"),
-      this.exec("uptime -p"),
-      this.exec("clpctl --version 2>/dev/null || echo 'unknown'"),
-      this.exec("docker info --format '{{.ServerVersion}}' 2>/dev/null || echo 'not installed'"),
-    ]);
-    return {
-      osInfo: osInfo.stdout.trim(),
-      memory: memInfo.stdout.trim(),
-      disk: diskInfo.stdout.trim(),
-      uptime: uptime.stdout.trim(),
-      cloudpanelVersion: cpVersion.stdout.trim(),
-      dockerVersion: dockerVersion.stdout.trim(),
+    const abort = (message: string) => {
+      failure ??= new Error(message);
+      child.kill("SIGKILL");
     };
-  }
-
-  async executeRawCommand(command: string): Promise<{ stdout: string; stderr: string; code: number | null }> {
-    return this.exec(command);
-  }
-
-  async disconnect(): Promise<void> {
-    if (this.conn) {
-      this.conn.end();
-      this.conn = null;
-    }
-    this.ready = false;
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-  }
+    const timer = setTimeout(
+      () => abort(`Timed out after ${timeoutMs} ms. The command may still be running on the server.`),
+      timeoutMs,
+    );
+    const collect = (into: Buffer[]) => (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > maxBytes) abort(`Output limit of ${maxBytes} bytes exceeded`);
+      else into.push(chunk);
+    };
+    child.stdout.on("data", collect(out));
+    child.stderr.on("data", collect(err));
+    child.stdin.on("error", () => {}); // ssh exiting early is reported through its exit code
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      reject(new Error(`Could not start ssh: ${e.message}`));
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (failure) return reject(failure);
+      resolve({ stdout: Buffer.concat(out).toString("utf8"), stderr: Buffer.concat(err).toString("utf8"), code });
+    });
+    child.stdin.end(command + "\n");
+  });
 }
