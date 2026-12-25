@@ -91,7 +91,7 @@ const proxyUrl: Param = {
     return m && Number(m[1] ?? 80) >= 1 && Number(m[1] ?? 80) <= 65535 ? (v as string) : bad(n);
   },
 };
-const purge = text(/^(all|[A-Za-z0-9_-]+(,[A-Za-z0-9_-]+)*|https?:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(\/[A-Za-z0-9._~%\/-]*)?)$/, {
+const purge = text(/^(all|[A-Za-z0-9][A-Za-z0-9_-]*(,[A-Za-z0-9][A-Za-z0-9_-]*)*|https?:\/\/[A-Za-z0-9][A-Za-z0-9.-]*(\/[A-Za-z0-9._~%\/-]*)?)$/, {
   default: "all",
 });
 const path = text(/^\/[A-Za-z0-9._\/-]{1,500}$/);
