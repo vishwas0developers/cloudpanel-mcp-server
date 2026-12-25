@@ -1,55 +1,18 @@
 {
   "name": "cloudpanel-mcp",
-  "version": "2.1.1",
-  "description": "MCP server for CloudPanel — manage sites, databases, SSL, Docker, and deploy apps via AI. Works with Claude, Cursor, OpenCode, Gemini CLI, Kiro, and any MCP client.",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Hardened MCP server for CloudPanel (fork of heyjishh/cloudpanel-mcp)",
   "type": "module",
   "main": "build/index.js",
-  "bin": {
-    "cloudpanel-mcp": "./build/cli.js"
-  },
-  "files": [
-    "build/",
-    "README.md",
-    "LICENSE",
-    "SETUP.md"
-  ],
   "scripts": {
     "build": "tsc",
-    "start": "node build/index.js",
-    "install": "node build/cli.js install",
-    "dev": "tsx watch src/index.ts",
-    "prepublishOnly": "npm run build"
+    "test": "tsc && node --test test/server.test.mjs"
   },
-  "keywords": [
-    "mcp",
-    "model-context-protocol",
-    "cloudpanel",
-    "hosting",
-    "vps",
-    "server-management",
-    "docker",
-    "deployment",
-    "claude",
-    "cursor",
-    "opencode",
-    "gemini",
-    "kiro",
-    "windsurf",
-    "ai",
-    "automation"
-  ],
   "author": "heyjishh",
   "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/heyjishh/cloudpanel-mcp.git"
-  },
-  "bugs": {
-    "url": "https://github.com/heyjishh/cloudpanel-mcp/issues"
-  },
-  "homepage": "https://github.com/heyjishh/cloudpanel-mcp#readme",
   "engines": {
-    "node": ">=18"
+    "node": ">=20.6"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.9.0",
@@ -58,7 +21,6 @@
   "devDependencies": {
     "@types/node": "^22.0.0",
     "@types/ssh2": "^1.15.0",
-    "tsx": "^4.19.0",
     "typescript": "^5.7.0"
   }
 }
