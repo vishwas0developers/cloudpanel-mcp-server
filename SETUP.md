@@ -3,7 +3,7 @@
 ## Origin
 
 - Source: https://github.com/heyjishh/cloudpanel-mcp (branch `master`), MIT, license file unchanged.
-- Pinned commit: `7e9608137809c49fe76a61f83b0eefe5a1a922e7`. Our work is on the local branch `local`; the push URL is `DISABLED`.
+- Pinned commit: `7e9608137809c49fe76a61f83b0eefe5a1a922e7`. Our work is on the branch `workspace-custom`. `origin` is our fork; pushing to `upstream` is disabled.
 - The upstream package is unsafe: its npm `install` script edits AI tool config files in the home directory. Never install the upstream npm, pip or Docker package.
 
 ## Install and test
